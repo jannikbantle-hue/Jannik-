@@ -31,6 +31,17 @@ Eingestellt auf **2 % Risiko pro Trade** und **3x Hebel** (etwas mehr Risiko,
 wie gewünscht). Hebel ändern: `LEVERAGE=2 ./start_crypto.sh`, oder `LEVERAGE=1`
 für ganz ohne Hebel.
 
+> ✅ **Stop vor Liquidation:** Der Bot startet nur, wenn die Liquidation
+> mindestens 3x weiter weg liegt als der Stop (bei 5 % Stop also höchstens 6x
+> Hebel). Bei 3x: Stop bei 5 %, Liquidation grob erst bei ~33 %. Zu hohen
+> Hebel verweigert er. Restrisiko bleibt ein Flash-Crash, der den Stop
+> überspringt; ganz ausgeschlossen ist Liquidation nur mit `LEVERAGE=1`.
+>
+> 💡 **Gut zu wissen:** Bei 100 € ist die Position (~40 €) kleiner als dein
+> Guthaben. Mit `LEVERAGE=1` kauft der Bot **exakt dieselbe Position** — ohne
+> Margin-Gebühren und ohne Liquidationsrisiko. Hebel bringt erst etwas, wenn
+> die Position größer als dein Guthaben werden soll.
+>
 > 🛑 **Hebel-Warnung:** Mit 3x Hebel liquidiert Kraken deine Position grob ab
 > ~33 % Gegenbewegung — dann ist das eingesetzte Kapital **weg**, auch unter
 > dem Stop. Der 5-%-Stop greift normalerweise weit vorher, aber ein Crash kann

@@ -35,6 +35,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import sys
 import time
@@ -65,6 +66,30 @@ def liquidation_distance(leverage: int, maint: float = 0.0) -> float:
     if leverage <= 1:
         return 1.0
     return max(0.0, (1.0 - maint) / leverage)
+
+
+def stop_vs_liquidation(stop_pct: float, leverage: int,
+                        min_buffer: float = 3.0) -> tuple[bool, float, float]:
+    """
+    Läuft der Stop-Loss sicher VOR der Liquidation?
+    Rückgabe: (sicher, Liquidationsabstand, Puffer).
+    Puffer = wie viel weiter die Liquidation liegt als der Stop. Damit der Stop
+    immer zuerst greift, verlangen wir Puffer >= min_buffer (Standard 3x).
+    """
+    liq = liquidation_distance(leverage)
+    if leverage <= 1:
+        return True, 1.0, float("inf")      # Spot: keine Liquidation möglich
+    if stop_pct <= 0:
+        return False, liq, 0.0
+    buffer = liq / stop_pct
+    return buffer >= min_buffer, liq, buffer
+
+
+def max_safe_leverage(stop_pct: float, min_buffer: float = 3.0) -> int:
+    """Höchster Hebel, bei dem der Stop noch sicher vor der Liquidation greift."""
+    if stop_pct <= 0:
+        return 1
+    return max(1, math.floor(1.0 / (min_buffer * stop_pct)))
 
 
 def _norm_pair(p: str) -> str:
@@ -266,12 +291,9 @@ def run_cycle(api: Kraken, args) -> None:
             log(f"Volumen {vol:.8f} < Mindestmenge {args.min_volume}. Kein Kauf.")
             return
         stop = price * (1 - args.stop)
-        if margin:
-            liq = liquidation_distance(args.leverage)
-            if args.stop > 0.7 * liq:
-                log(f"⚠️ ACHTUNG: Stop {args.stop:.0%} liegt nahe am Liquidationsabstand "
-                    f"(~{liq:.0%} bei {args.leverage}x). Die Position kann liquidiert "
-                    f"werden, BEVOR der Stop greift!")
+        if margin and not stop_vs_liquidation(args.stop, args.leverage)[0]:
+            log("🛑 Stop liegt zu nah an der Liquidation — kein Kauf.")
+            return
         if args.dry_run or not args.live:
             tag = "DRY-RUN" if args.dry_run else "ANALYSE"
             log(f"[{tag}] KAUF {vol:.8f} {args.pair} @ ~{price:.2f} | Stop "
@@ -326,7 +348,16 @@ def selftest() -> int:
               and abs(liquidation_distance(5) - 0.2) < 1e-9)
     print(f"  [{'OK ' if liq_ok else 'FAIL'}] Spot=1.0, 2x≈50%, 5x≈20%")
 
-    ok = ok and sig_ok and np_ok and liq_ok
+    print("\nStop-vor-Liquidation-Sicherung:")
+    s3, _, b3 = stop_vs_liquidation(0.05, 3)      # 33 % / 5 %  -> Puffer 6,7x
+    s10, _, b10 = stop_vs_liquidation(0.05, 10)   # 10 % / 5 %  -> Puffer 2x
+    s1, _, _ = stop_vs_liquidation(0.05, 1)       # Spot
+    guard_ok = (s3 and abs(b3 - 6.6667) < 0.01 and not s10 and abs(b10 - 2.0) < 1e-9
+                and s1 and max_safe_leverage(0.05) == 6 and max_safe_leverage(0.20) == 1)
+    print(f"  [{'OK ' if guard_ok else 'FAIL'}] 3x/5% erlaubt, 10x/5% blockiert, "
+          f"Spot immer sicher, max. Hebel bei 5% Stop = 6x")
+
+    ok = ok and sig_ok and np_ok and liq_ok and guard_ok
     print("\nSelbsttest:", "ALLE BESTANDEN ✅" if ok else "FEHLER ❌")
     return 0 if ok else 1
 
@@ -387,11 +418,23 @@ def main() -> None:
     print("=" * 64)
 
     if args.leverage > 1:
-        liq = liquidation_distance(args.leverage)
-        print(f"\n⚠️  HEBEL {args.leverage}x: Liquidation grob ab ~{liq:.0%} Gegenbewegung — "
-              f"dann ist das eingesetzte Kapital WEG, auch unter dem Stop.")
-        print("   Margin muss in deinem Kraken-Konto freigeschaltet sein (in der EU oft")
-        print("   gesperrt/eingeschränkt). Die Margin-Logik ist hier nicht live getestet.")
+        safe, liq, buffer = stop_vs_liquidation(args.stop, args.leverage)
+        if not safe:
+            ok_lev = max_safe_leverage(args.stop)
+            raise SystemExit(
+                f"\n🛑 Start verweigert: Bei {args.leverage}x Hebel und {args.stop:.0%} Stop "
+                f"liegt die Liquidation (~{liq:.0%}) zu nah am Stop (Puffer {buffer:.1f}x, "
+                f"nötig mind. 3x).\n"
+                f"   Du könntest liquidiert werden, bevor der Stop greift.\n"
+                f"   Lösung: Hebel auf höchstens {ok_lev}x senken — oder --leverage 1 "
+                f"(Spot, Liquidation unmöglich)."
+            )
+        print(f"\n✅ Stop greift vor Liquidation: Stop bei {args.stop:.0%}, Liquidation grob "
+              f"erst bei ~{liq:.0%} ({buffer:.1f}x Puffer).")
+        print("   Restrisiko: ein extremer Kurssprung (Flash-Crash) kann den Stop")
+        print("   überspringen. Ganz ausgeschlossen ist Liquidation nur mit --leverage 1.")
+        print("   Margin muss bei Kraken freigeschaltet sein (in der EU oft eingeschränkt);")
+        print("   der Margin-Pfad ist nur offline geprüft, nicht live getestet.")
 
     if args.live and not args.dry_run and not args.yes:
         print("\n⚠️  Du startest mit ECHTEM GELD auf Kraken. Reale Orders, realer Verlust möglich.")
