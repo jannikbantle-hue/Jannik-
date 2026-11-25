@@ -44,7 +44,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-from strategy import decide, risk_gate, selftest_strategy, size_order
+from strategy import decide, risk_gate, selftest_strategy, size_order, sma, vol_stop_pct
 
 API_BASE = "https://api.kraken.com"
 
@@ -251,7 +251,7 @@ def run_cycle(api: Kraken, args) -> None:
     margin = args.leverage > 1
 
     closes = api.closes(args.pair, args.interval)
-    if len(closes) < args.slow:
+    if len(closes) < max(args.slow, args.trend):
         log(f"Zu wenige Kurse für {args.pair} ({len(closes)}). Zyklus übersprungen.")
         return
     price = closes[-1]
@@ -276,22 +276,30 @@ def run_cycle(api: Kraken, args) -> None:
             f"| Cash {quote_amt:.2f}")
 
     ds_equity = day_start_equity(args.state_file, equity)
-    action = decide(closes, args.fast, args.slow, have)
+    action = decide(closes, args.fast, args.slow, have, trend=args.trend)
+    trend_txt = ""
+    if args.trend > 0:
+        above = price > (sma(closes, args.trend) or float("inf"))
+        trend_txt = f" | Trend {args.trend}T: {'darüber ✓' if above else 'darunter – keine Käufe'}"
     log(f"{args.pair} Kurs {price:.2f} | SMA{args.fast}/{args.slow} → Signal: {action.upper()} "
-        f"| Position: {'JA' if have else 'nein'} | Tag-Start {ds_equity:.2f}")
+        f"| Position: {'JA' if have else 'nein'}{trend_txt} | Tag-Start {ds_equity:.2f}")
 
     if action == "buy":
         ok, reason = risk_gate(equity, ds_equity, args.min_equity, args.daily_loss_limit)
         if not ok:
             log(reason)
             return
-        vol = size_order(equity, price, args.risk, args.stop, args.max_position,
+        stop_pct = args.stop
+        if args.vol_stop > 0:                 # Stop an die aktuelle Schwankung anpassen
+            hi = min(0.10, 1.0 / (3.0 * args.leverage)) if margin else 0.10
+            stop_pct = vol_stop_pct(closes, args.vol_stop, hi=hi, fallback=args.stop)
+        vol = size_order(equity, price, args.risk, stop_pct, args.max_position,
                          buying_power, whole=False, precision=8)
         if vol < args.min_volume:
             log(f"Volumen {vol:.8f} < Mindestmenge {args.min_volume}. Kein Kauf.")
             return
-        stop = price * (1 - args.stop)
-        if margin and not stop_vs_liquidation(args.stop, args.leverage)[0]:
+        stop = price * (1 - stop_pct)
+        if margin and not stop_vs_liquidation(stop_pct, args.leverage)[0]:
             log("🛑 Stop liegt zu nah an der Liquidation — kein Kauf.")
             return
         if args.dry_run or not args.live:
@@ -378,6 +386,10 @@ def main() -> None:
     p.add_argument("--slow", type=int, default=30, help="langsamer SMA")
     p.add_argument("--risk", type=float, default=0.01, help="Risiko pro Trade (Bruchteil)")
     p.add_argument("--stop", type=float, default=0.05, help="Stop-Loss (Bruchteil, Krypto volatiler)")
+    p.add_argument("--trend", type=int, default=200,
+                   help="Trendfilter: nur kaufen über dem N-Tage-Schnitt (0=aus)")
+    p.add_argument("--vol-stop", type=float, default=0.0,
+                   help="Stop = k × mittlere Tagesbewegung statt festem --stop (0=aus, z. B. 3)")
     p.add_argument("--leverage", type=int, default=1,
                    help="Hebel (1=Spot/kein Hebel; >1 = Kraken-Margin, Liquidationsrisiko!)")
     p.add_argument("--max-position", type=float, default=100.0, help="max. Positionswert (Quote-Währung)")

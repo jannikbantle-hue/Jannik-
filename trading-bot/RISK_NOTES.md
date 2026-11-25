@@ -118,3 +118,59 @@ funktioniert:
 
 *Zahlen sind Faustregeln aus teils werblichen Quellen — prüfe Gebühren immer
 direkt bei deiner Börse. Keine Anlageberatung.*
+
+---
+
+## 8. Was Hedgefonds öffentlich dokumentiert haben — und was davon im Bot steckt
+
+Die konkreten Modelle der großen Fonds sind geheim. Öffentlich und
+wissenschaftlich belegt ist aber die Strategie-Familie, mit der ein großer Teil
+der „Managed Futures"-Fonds (CTAs) arbeitet: **Trendfolge**.
+
+| Baustein | Herkunft | Im Bot |
+|---|---|---|
+| Trendfolge (Kurs steigt → dabei bleiben) | Moskowitz/Ooi/Pedersen 2012, 58 Märkte; laut Baltas/Kosowski Kern vieler CTAs | SMA-Crossover (schon immer) |
+| Langfrist-Trendfilter | Faber 2007 („10-Monats-Schnitt"): ähnliche Rendite, deutlich kleinere Einbrüche | **neu, Standard:** `--trend 200` |
+| Stop nach Schwankung | Turtle-Trader („2N"-Stop), Volatility Targeting der CTAs | **neu, optional:** `--vol-stop 3` |
+
+Wichtig: Auch diese Belege sind umstritten (Huang u. a. finden für einzelne
+Märkte nur schwache Evidenz), und Trendfolge hatte selbst lange Verlustphasen
+von bis zu 25 %.
+
+### Eigener Test auf echten Kursen (`backtest.py`)
+
+Tageskurse von Coin Metrics, 2 % Risiko, 5 % Stop, Position höchstens 50 % des
+Kontos, 0,4 % Gebühr je Kauf/Verkauf. „Verlust" = größter Einbruch vom Hoch.
+
+| Markt, Zeitraum | Basis: p. a. / Verlust | mit Trendfilter: p. a. / Verlust | Kaufen & Halten |
+|---|---|---|---|
+| BTC 2016–2026 | +24,6 % / −40,9 % | +24,9 % / −27,4 % | +64,4 % / −83,8 % |
+| BTC 2018–2021 | +23,4 % / −28,9 % | +22,1 % / −21,6 % | +36,2 % / −81,4 % |
+| BTC 2022–2026 | +1,2 % / −21,2 % | +6,8 % / −14,0 % | +11,5 % / −66,9 % |
+| ETH 2016–2026 | +63,4 % / −36,9 % | +45,0 % / −31,1 % | +110,4 % / −94,0 % |
+| ETH 2018–2021 | +39,4 % / −33,5 % | +37,2 % / −31,1 % | +48,6 % / −94,0 % |
+| ETH 2022–2026 | +4,4 % / −24,4 % | +7,0 % / −18,2 % | −12,3 % / −74,1 % |
+
+Was das zeigt:
+
+- **Trendfilter:** kleinerer Einbruch in allen sechs Fällen, etwa halb so viele
+  Trades. Die Rendite war mal höher, mal niedriger. Deshalb ist er jetzt Standard.
+- **Schwankungs-Stop:** uneinheitlich (bei BTC 2022–2026 sogar größerer
+  Einbruch). Deshalb nur als Option, nicht Standard.
+- **Kaufen & Halten** brachte meist mehr Rendite, aber mit Einbrüchen von
+  67–94 %. Die Strategie tauscht Rendite gegen kleinere Verluste.
+- **2022–2026** verdiente die Strategie nur wenige Prozent im Jahr. Bei 100 €
+  sind das ein paar Euro.
+
+Grenzen des Tests: nur Schlusskurse (Stops innerhalb des Tages fehlen, echte
+Ergebnisse eher etwas schlechter), keine Margin-Gebühren, und BTC/ETH sind in
+dem Zeitraum insgesamt stark gestiegen — das schmeichelt jeder Long-Strategie.
+Ich habe mehrere Varianten ausprobiert; ein Teil des Vorteils kann Zufall sein.
+
+Weitere Quellen:
+- [Time Series Momentum (Moskowitz, Ooi, Pedersen)](https://papers.ssrn.com/abstract=2089463)
+- [A Century of Evidence on Trend-Following (Hurst, Ooi, Pedersen)](https://fairmodel.econ.yale.edu/ec439/hurst.pdf)
+- [Trendfolge: historische Evidenz und Kritik (Alpha Architect)](https://alphaarchitect.com/time-series-momentum-aka-trend-following-the-historical-evidence/)
+- [Faber: A Quantitative Approach to Tactical Asset Allocation](https://www.scribd.com/doc/116881446/SSRN-id962461)
+- [Turtle-Trading-Regeln (IG)](https://www.ig.com/en/trading-opportunities/turtle-trading--what-is-it-and-what-are-the-rules--180904)
+- [Positionsgrößen-Methoden für CTAs (KTH-Masterarbeit)](https://www.scribd.com/document/512256239/Full-Text-01)

@@ -36,8 +36,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 
-from strategy import decide, risk_gate, selftest_strategy, size_order
+from strategy import decide, risk_gate, selftest_strategy, size_order, sma, vol_stop_pct
 
 PAPER_BASE = "https://paper-api.alpaca.markets"
 LIVE_BASE = "https://api.alpaca.markets"
@@ -82,10 +83,14 @@ class Alpaca:
         return self._req("GET", self.base, f"/v2/positions/{symbol}")
 
     def bars(self, symbol: str, timeframe: str, limit: int, feed: str) -> list[float]:
+        # Ohne `start` liefert Alpaca nur Kerzen ab heute. Deshalb weit genug
+        # zurück beginnen und die NEUESTEN `limit` Kerzen holen (sort=desc).
+        start = (datetime.now(timezone.utc) - timedelta(days=limit * 2 + 10)).strftime("%Y-%m-%d")
         resp = self._req("GET", DATA_BASE, f"/v2/stocks/{symbol}/bars",
-                         params={"timeframe": timeframe, "limit": limit, "feed": feed})
+                         params={"timeframe": timeframe, "limit": limit, "feed": feed,
+                                 "start": start, "sort": "desc", "adjustment": "split"})
         bars = (resp or {}).get("bars") or []
-        return [b["c"] for b in bars]
+        return [b["c"] for b in reversed(bars)]
 
     def open_orders(self, symbol: str) -> list[dict]:
         resp = self._req("GET", self.base, "/v2/orders",
@@ -130,15 +135,17 @@ def run_cycle(api: Alpaca, args) -> None:
     buying_power = float(acct.get("buying_power") or 0)
     log(f"Equity {equity:.2f} | Tag-Start {last_equity:.2f} | Kaufkraft {buying_power:.2f}")
 
-    closes = api.bars(args.symbol, args.timeframe, args.slow + 5, args.feed)
-    if len(closes) < args.slow:
+    closes = api.bars(args.symbol, args.timeframe, max(args.slow, args.trend) + 25, args.feed)
+    if len(closes) < max(args.slow, args.trend):
         log(f"Zu wenige Kurse für {args.symbol} ({len(closes)}). Zyklus übersprungen.")
         return
     price = closes[-1]
 
     pos = api.position(args.symbol)
     have = pos is not None and abs(float(pos.get("qty", 0))) > 0
-    action = decide(closes, args.fast, args.slow, have)
+    action = decide(closes, args.fast, args.slow, have, trend=args.trend)
+    if args.trend > 0 and price <= (sma(closes, args.trend) or float("inf")):
+        log(f"Trendfilter: Kurs unter dem {args.trend}-Tage-Schnitt – keine neuen Käufe.")
     log(f"{args.symbol} Kurs {price:.2f} | SMA{args.fast}/{args.slow} → Signal: {action.upper()} "
         f"| Position: {'JA' if have else 'nein'}")
 
@@ -147,12 +154,15 @@ def run_cycle(api: Alpaca, args) -> None:
         if not ok:
             log(reason)
             return
-        qty = int(size_order(equity, price, args.risk, args.stop, args.max_position, buying_power))
+        stop_pct = args.stop
+        if args.vol_stop > 0:                 # Stop an die aktuelle Schwankung anpassen
+            stop_pct = vol_stop_pct(closes, args.vol_stop, fallback=args.stop)
+        qty = int(size_order(equity, price, args.risk, stop_pct, args.max_position, buying_power))
         if qty <= 0:
             log("Stückzahl 0 (Kapital/Cap zu klein für diesen Kurs). Kein Kauf.")
             return
-        stop = price * (1 - args.stop)
-        target = price * (1 + args.stop * args.rr) if args.rr > 0 else None
+        stop = price * (1 - stop_pct)
+        target = price * (1 + stop_pct * args.rr) if args.rr > 0 else None
         if args.dry_run:
             log(f"[DRY-RUN] KAUF {qty} {args.symbol} @ ~{price:.2f} "
                 f"| Stop {stop:.2f} | Ziel {target and round(target,2)} — NICHT gesendet.")
@@ -198,6 +208,10 @@ def main() -> None:
     p.add_argument("--slow", type=int, default=30, help="langsamer SMA")
     p.add_argument("--risk", type=float, default=0.01, help="Risiko pro Trade (Bruchteil Equity)")
     p.add_argument("--stop", type=float, default=0.03, help="Stop-Loss (Bruchteil)")
+    p.add_argument("--trend", type=int, default=200,
+                   help="Trendfilter: nur kaufen über dem N-Tage-Schnitt (0=aus)")
+    p.add_argument("--vol-stop", type=float, default=0.0,
+                   help="Stop = k × mittlere Tagesbewegung statt festem --stop (0=aus, z. B. 3)")
     p.add_argument("--rr", type=float, default=2.0, help="Chance-Risiko-Verhältnis fürs Ziel (0=aus)")
     p.add_argument("--max-position", type=float, default=1000.0, help="max. Positionswert in $")
     p.add_argument("--daily-loss-limit", type=float, default=0.05, help="Tagesverlustlimit")

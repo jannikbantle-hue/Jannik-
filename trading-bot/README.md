@@ -208,6 +208,26 @@ python3 arbitrage.py --loop 10          # alle 10 s scannen
 > 3 Legs × ~0,4 % Gebühr ≈ 1,2 %, die Spanne ist aber nur 0,01–0,10 % und in
 > Sekunden weg. Warum Privatleute hier nicht gewinnen, steht in `RISK_NOTES.md`.
 
+## Backtest auf echten Kursen (`backtest.py`)
+
+Vergleicht die Varianten der Strategie auf historischen Tageskursen — mit
+exakt der Logik der Live-Bots:
+
+```bash
+curl -LO https://raw.githubusercontent.com/coinmetrics/data/master/csv/btc.csv
+python3 backtest.py --csv btc.csv --start 2018-01-01
+```
+
+Aus diesen Tests stammen zwei Schalter beider Live-Bots:
+
+- `--trend 200` (Standard): gekauft wird nur, wenn der Kurs über seinem
+  200-Tage-Schnitt liegt. Im Test kleinere Einbrüche in allen Zeiträumen.
+  Abschalten mit `--trend 0`.
+- `--vol-stop 3` (optional): Stop-Abstand = 3 × mittlere Tagesbewegung
+  (3–10 %) statt festem `--stop`. Im Test uneinheitlich, daher aus.
+
+Ergebnisse, Grenzen und Quellen: `RISK_NOTES.md`, Abschnitt 8.
+
 ## Wissen: `RISK_NOTES.md`
 
 Recherchierte, mit Quellen belegte Zusammenfassung, **wie man wenig verliert** —
@@ -233,6 +253,7 @@ Wissens-Teil deiner Frage, dauerhaft im Repo.
 - `live_trader.py` — **Aktien** live über die Alpaca-API (Paper & Live).
 - `crypto_trader.py` — **Krypto** live über die Kraken-API (Analyse & Live).
 - `arbitrage.py` — **Dreieck-Arbitrage-Scanner** (Kraken, nur Analyse, keine Keys).
+- `backtest.py` — **Backtest auf echten Kursen** mit derselben Logik wie die Live-Bots.
 - `make_demo_data.py` — erzeugt die Demo-Kursreihen.
 - `demo_boom.csv`, `demo_trap.csv` — Beispieldaten für die zwei Mechaniken.
 - `RISK_NOTES.md` — recherchiertes Wissen zu Risikomanagement & Arbitrage.
