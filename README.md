@@ -26,3 +26,8 @@ Eine kleine Web-App, die aus dem Transkript eines Rohvideos einen Schnittplan f�
 **Ohne API-Key:** Mit **Prompt kopieren** wird der komplette Prompt mit deinem Transkript kopiert. Den kannst du direkt in die Claude-App einfügen.
 
 Hat dein Transkript keine Satzzeichen, setz pro Satz eine neue Zeile.
+
+
+## Weitere Projekte in diesem Repository
+
+- [`tolunay-talas/`](tolunay-talas/) – Personal-Brand-Website „Tolunay Talas – Private Wealth & Entrepreneurship“ (React, TypeScript, three.js). Details in der dortigen README.
